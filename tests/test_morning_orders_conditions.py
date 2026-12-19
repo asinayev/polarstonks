@@ -5,6 +5,7 @@ import argparse
 
 from src.config import MIN_PRICE
 from src.execution.morning_orders import _parse_condition_price, place_order, DEFAULT_MIN_PRICE
+from src.execution.order_builder import get_stock_price
 
 
 class TestMorningOrdersPriceLimits(unittest.TestCase):
@@ -154,6 +155,48 @@ class TestMorningOrdersPriceLimits(unittest.TestCase):
 
         place_order(row, mock_ib, cash=100.0, strat_file="strat.csv", args=args)
         mock_ib.placeOrder.assert_not_called()
+
+
+class TestGetStockPriceFallback(unittest.TestCase):
+
+    def _make_ib(self, last=float("nan"), close=float("nan")):
+        mock_ib = MagicMock()
+        mock_ticker = MagicMock()
+        mock_ticker.last = last
+        mock_ticker.close = close
+        mock_ib.reqMktData.return_value = mock_ticker
+        return mock_ib
+
+    def test_prefers_live_last_price(self):
+        ib = self._make_ib(last=123.45, close=120.0)
+        contract = Stock("AAPL", "SMART", "USD", conId=1)
+        row = {"strike_price": "100.0", "close": "101.0"}
+        self.assertEqual(get_stock_price(contract, row, ib), 123.45)
+
+    def test_uses_ticker_close_when_last_is_nan(self):
+        ib = self._make_ib(last=float("nan"), close=120.0)
+        contract = Stock("AAPL", "SMART", "USD", conId=1)
+        row = {"strike_price": "100.0"}
+        self.assertEqual(get_stock_price(contract, row, ib), 120.0)
+
+    def test_falls_back_to_strike_price(self):
+        ib = self._make_ib()
+        contract = Stock("SPDW", "SMART", "USD", conId=2)
+        row = {"symbol": "SPDW", "action": "BUY", "order_type": "Adaptive", "strike_price": "46.79"}
+        self.assertEqual(get_stock_price(contract, row, ib), 46.79)
+
+    def test_falls_back_to_close_when_strike_price_missing(self):
+        ib = self._make_ib()
+        contract = Stock("A", "SMART", "USD", conId=3)
+        row = {"symbol": "A", "close": "185.19"}
+        self.assertEqual(get_stock_price(contract, row, ib), 185.19)
+
+    def test_skips_invalid_strike_price_and_uses_close(self):
+        ib = self._make_ib(last=float("nan"), close=0.0)
+        contract = Stock("XYZ", "SMART", "USD", conId=4)
+        for bad_val in ("", "   ", "nan", "invalid", "0", "-5.0", None):
+            row = {"strike_price": bad_val, "close": "55.25"}
+            self.assertEqual(get_stock_price(contract, row, ib), 55.25)
 
 
 if __name__ == "__main__":

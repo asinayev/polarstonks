@@ -61,11 +61,18 @@ def get_stock_price(contract: Stock, row: Optional[Dict[str, Any]], ib: IB) -> f
             break
 
     price = ticker.last if not math.isnan(ticker.last) else ticker.close
-    if (math.isnan(price) or price <= 0) and row and "close" in row and row["close"]:
-        try:
-            price = float(row["close"])
-        except ValueError:
-            pass
+    if (price is None or math.isnan(price) or price <= 0) and row:
+        for key in ("strike_price", "close"):
+            val = row.get(key)
+            if val is None or str(val).strip() == "":
+                continue
+            try:
+                candidate = float(val)
+                if not math.isnan(candidate) and candidate > 0:
+                    price = candidate
+                    break
+            except (ValueError, TypeError):
+                continue
     return price
 
 
